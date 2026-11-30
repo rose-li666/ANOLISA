@@ -244,9 +244,15 @@ class CommandClassifier:
                 return True, f"安全 git 操作: git {subcmd or ''}"
             return False, ""
 
-        # 4. sed 特殊处理：无 -i 时为只读
+        # 4. sed 特殊处理：无 -i/--in-place 时为只读
         if cmd == "sed":
-            if not any(a == "-i" or a.startswith("-i") for a in args):
+            if not any(
+                a == "-i"
+                or a.startswith("-i")
+                or a == "--in-place"
+                or a.startswith("--in-place=")
+                for a in args
+            ):
                 return True, "sed 只读模式"
             return False, ""
 
