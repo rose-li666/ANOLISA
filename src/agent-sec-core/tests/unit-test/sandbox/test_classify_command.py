@@ -5,7 +5,6 @@ read-only shortcut and classify the same way their short spellings do.
 """
 
 import pytest
-
 from agent_sec_cli.sandbox.classify_command import CommandClassifier
 
 
