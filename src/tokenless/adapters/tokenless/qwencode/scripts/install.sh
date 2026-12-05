@@ -108,6 +108,35 @@ path = sys.argv[1]
 component = sys.argv[2]
 replaced = False
 
+def require_no_macos_acl(fd):
+    # Python's Linux xattr APIs do not cover native macOS ACLs. Until those
+    # ACLs can be copied safely, refuse to replace a file that has one or to
+    # write into a temporary file that inherited one from its directory.
+    if sys.platform != 'darwin':
+        return
+    import ctypes
+    try:
+        libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        get_acl = libc.acl_get_fd
+        get_acl.argtypes = [ctypes.c_int]
+        get_acl.restype = ctypes.c_void_p
+        free_acl = libc.acl_free
+        free_acl.argtypes = [ctypes.c_void_p]
+        free_acl.restype = ctypes.c_int
+        ctypes.set_errno(0)
+        acl = get_acl(fd)
+    except (AttributeError, OSError) as error:
+        raise OSError('cannot inspect native macOS ACL: {}'.format(error)) from error
+    if acl:
+        free_acl(acl)
+        raise OSError('native macOS ACL cannot be preserved safely')
+    error = ctypes.get_errno()
+    # Darwin's acl_get_fd reports ENOENT when the file has no ACL. Treat all
+    # other failures, including an unspecified errno, as an unknown policy.
+    if error != errno.ENOENT:
+        raise OSError('cannot inspect native macOS ACL: {}'.format(
+            os.strerror(error) if error else 'no error code'))
+
 def copy_xattrs(source, destination, acl_only):
     # ACL failures must prevent replacement: otherwise access can change.
     # Other attributes are best effort because SELinux and trusted namespaces
@@ -149,6 +178,7 @@ def write_settings(d):
     original_fd = os.open(target, os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0))
     try:
         original = os.fstat(original_fd)
+        require_no_macos_acl(original_fd)
     finally:
         os.close(original_fd)
     if original.st_nlink != 1:
@@ -161,6 +191,10 @@ def write_settings(d):
             # Keep the new contents private even if the original owner lacks
             # access and ownership must be transferred before copying the ACL.
             os.fchmod(f.fileno(), 0)
+            # A macOS directory can grant access through an inherited ACL even
+            # when the temporary file's mode is zero. Check before any data is
+            # written, and leave the original intact if that ACL exists.
+            require_no_macos_acl(f.fileno())
             json.dump(d, f, indent=2)
             f.flush()
             replacement = os.fstat(f.fileno())

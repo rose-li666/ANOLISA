@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -438,6 +439,96 @@ esac
         self.assertEqual(set(self.settings.parent.iterdir()), before_entries)
         self.assertIn("WARNING", result.stderr)
         self.assertIn("simulated replacement failure", result.stderr)
+
+    def test_macos_acl_verdicts_fail_closed_before_writing(self) -> None:
+        self.manifest.write_text('{"name":"tokenless"}', encoding="utf-8")
+        before = self.settings.read_bytes()
+        original_inode = self.settings.stat().st_ino
+        before_entries = set(self.settings.parent.iterdir())
+        for verdict in ("source_acl", "inherited_acl", "inspection_error"):
+            with self.subTest(verdict=verdict):
+                result = self.run_install_with_injection(
+                    "import ctypes, errno, json, sys\n"
+                    f"verdict = {verdict!r}\n"
+                    "calls = 0\n"
+                    "class Function:\n"
+                    "    def __init__(self, func): self.func = func\n"
+                    "    def __call__(self, *args): return self.func(*args)\n"
+                    "def get_acl(fd):\n"
+                    "    global calls\n"
+                    "    calls += 1\n"
+                    "    if verdict == 'inspection_error':\n"
+                    "        ctypes.set_errno(errno.EACCES); return None\n"
+                    "    if verdict == 'source_acl' or calls == 2: return 1\n"
+                    "    ctypes.set_errno(errno.ENOENT); return None\n"
+                    "class Libc:\n"
+                    "    acl_get_fd = Function(get_acl)\n"
+                    "    acl_free = Function(lambda acl: 0)\n"
+                    "ctypes.CDLL = lambda *args, **kwargs: Libc()\n"
+                    "def forbid_dump(*args, **kwargs):\n"
+                    "    raise AssertionError('data written before ACL verdict')\n"
+                    "json.dump = forbid_dump\n"
+                    "sys.platform = 'darwin'\n"
+                )
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.settings.read_bytes(), before)
+                self.assertEqual(self.settings.stat().st_ino, original_inode)
+                self.assertEqual(set(self.settings.parent.iterdir()), before_entries)
+                self.assertIn("native macOS ACL", result.stderr)
+                self.assertIn("left unchanged", result.stderr)
+                self.assertNotIn("data written before ACL verdict", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires native macOS ACLs")
+    def test_macos_settings_acl_is_preserved_without_replacement(self) -> None:
+        self.manifest.write_text('{"name":"tokenless"}', encoding="utf-8")
+        subprocess.run(
+            ["chmod", "+a", "everyone deny execute", str(self.settings)], check=True
+        )
+        before = self.settings.read_bytes()
+        original_inode = self.settings.stat().st_ino
+        acl_before = subprocess.check_output(["ls", "-le", str(self.settings)])
+        self.assertIn(b"deny execute", acl_before)
+
+        result = self.run_install(dry_run=False)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertEqual(self.settings.stat().st_ino, original_inode)
+        self.assertEqual(
+            subprocess.check_output(["ls", "-le", str(self.settings)]), acl_before
+        )
+        self.assertIn("native macOS ACL", result.stderr)
+        self.assertIn("left unchanged", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires native macOS ACLs")
+    def test_macos_inherited_acl_is_rejected_before_staging_data(self) -> None:
+        self.manifest.write_text('{"name":"tokenless"}', encoding="utf-8")
+        before = self.settings.read_bytes()
+        original_inode = self.settings.stat().st_ino
+        before_entries = set(self.settings.parent.iterdir())
+        subprocess.run(
+            ["chmod", "+a", "everyone allow read,file_inherit", str(self.settings.parent)],
+            check=True,
+        )
+        result = self.run_install_with_injection(
+            "import os\n"
+            "original_unlink = os.unlink\n"
+            "log = os.path.join(os.environ['QWEN_TEST_ROOT'], 'staged-size')\n"
+            "def unlink(path, *args, **kwargs):\n"
+            "    if os.path.basename(path).startswith('.settings.json.'):\n"
+            "        with open(log, 'w') as f: f.write(str(os.stat(path).st_size))\n"
+            "    return original_unlink(path, *args, **kwargs)\n"
+            "os.unlink = unlink\n"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertEqual(self.settings.stat().st_ino, original_inode)
+        self.assertEqual(set(self.settings.parent.iterdir()), before_entries)
+        self.assertEqual((self.root / "staged-size").read_text(), "0")
+        self.assertIn("native macOS ACL", result.stderr)
+        self.assertIn("left unchanged", result.stderr)
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
     def test_read_only_settings_are_preserved_with_warning(self) -> None:

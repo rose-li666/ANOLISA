@@ -1,0 +1,17 @@
+name: Qwen Code macOS ACL regression
+on: push
+permissions:
+  contents: read
+jobs:
+  macos-acl:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run native macOS ACL regressions
+        run: |
+          python3 -B src/tokenless/tests/test_qwencode_install.py -v \
+            QwenCodeInstallTests.test_real_install_stamps_links_and_cleans_legacy_hooks \
+            QwenCodeInstallTests.test_macos_settings_acl_is_preserved_without_replacement \
+            QwenCodeInstallTests.test_macos_inherited_acl_is_rejected_before_staging_data \
+            QwenCodeInstallTests.test_macos_acl_verdicts_fail_closed_before_writing
