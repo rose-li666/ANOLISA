@@ -48,6 +48,19 @@ def token_report(root: Path, target: Path):
     )
 
 
+def test_token_report_rejects_an_empty_profiles_directory(tmp_path: Path) -> None:
+    root = tmp_path / "profiles"
+    root.mkdir()
+    target = tmp_path / "report.json"
+    target.write_text("existing report", encoding="utf-8")
+
+    result = token_report(root, target)
+
+    assert result.exit_code == 1, result.output
+    assert "no OpenClaw profiles" in result.output
+    assert target.read_text(encoding="utf-8") == "existing report"
+
+
 @pytest.mark.parametrize("wrong_type", ["trace.artifacts", "model.completed"])
 @pytest.mark.parametrize("wrong_first", [True, False], ids=["mismatch-first", "mismatch-last"])
 def test_all_reported_billing_observations_must_match(tmp_path: Path, wrong_type: str, wrong_first: bool) -> None:

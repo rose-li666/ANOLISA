@@ -198,6 +198,22 @@ def test_read_profiles_usage_fails_when_the_profiles_root_is_absent(tmp_path: Pa
         read_profiles_usage(tmp_path / "never-ran")
 
 
+def test_read_profiles_usage_fails_when_no_profiles_exist(tmp_path: Path) -> None:
+    (tmp_path / "not-a-profile.txt").write_text("no collected profiles", encoding="utf-8")
+
+    with pytest.raises(SqliteUsageError, match="no OpenClaw profiles"):
+        read_profiles_usage(tmp_path)
+
+
+def test_read_profiles_usage_accepts_a_store_without_billed_turns(tmp_path: Path) -> None:
+    _write_store(_profile_store(tmp_path, "case"), turns=[], aggregate=None)
+
+    usages = read_profiles_usage(tmp_path)
+
+    assert usages["case"].requests == 0
+    assert usages["case"].aggregate_agrees is None
+
+
 def test_read_profiles_usage_fails_on_a_profile_holding_no_store(tmp_path: Path) -> None:
     """An empty profile means unreadable, not zero tokens spent."""
     (tmp_path / "instance-a" / "state").mkdir(parents=True)

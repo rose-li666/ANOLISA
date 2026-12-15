@@ -264,9 +264,9 @@ def read_profiles_usage(profiles_root: Path) -> dict[str, SessionUsage]:
     The profile directory name is the instance id, as written by the runner.
 
     Raises:
-        SqliteUsageError: ``profiles_root`` does not exist, or a profile that
-            exists holds no agent store. Both cases would otherwise produce an
-            empty report that reads like a run where no tokens were spent.
+        SqliteUsageError: ``profiles_root`` does not exist, contains no
+            profiles, or a profile holds no agent store. These cases do not
+            establish that a run used zero tokens.
     """
     if not profiles_root.is_dir():
         raise SqliteUsageError(f"profiles root not found: {profiles_root}")
@@ -281,6 +281,8 @@ def read_profiles_usage(profiles_root: Path) -> dict[str, SessionUsage]:
                 f"profile {profile_dir} holds {len(stores)} agent stores; per-instance attribution needs exactly one"
             )
         usages[profile_dir.name] = read_store_usage(stores[0])
+    if not usages:
+        raise SqliteUsageError(f"no OpenClaw profiles under {profiles_root}")
     return usages
 
 
